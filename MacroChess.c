@@ -449,17 +449,12 @@ int main() {
       printf("feature myname=\"MacroChess\" done=1\n");
       fflush(stdout); continue;
     } if (!strcmp(command, "new\n")) {
-      srand(0);
-      for (int col = 0; col < 2; col++) for (int t = 0; t < 7; t++)
+      srand(0); for (int col = 0; col < 2; col++) for (int t = 0; t < 7; t++)
       for (int sq = 0; sq < 120; sq++) hashPiece[col][t][sq] = rand();
-      hashSide = rand();
-      side = 8; ep = -1; castle = 15; fifty = 0;
-      kingSq[0] = 116; kingSq[1] = 4;
-      for (int sq = 0; sq < 128; sq++) {
-        board[sq] = 15;
-      } int white[8] = {
-        13, 11, 12, 14, 9, 12, 11, 13
-      }; int i = 8; while (i--) {
+      hashSide = rand(); side = 8; ep = -1; castle = 15; fifty = 0;
+      kingSq[0] = 116; kingSq[1] = 4; for (int sq = 0; sq < 128; sq++) {
+      board[sq] = 15; } int white[8] = { 13, 11, 12, 14, 9, 12, 11, 13 };
+      int i = 8; while (i--) {
         board[i+112] = white[i]; board[i+96] = 10; board[i+32] = 0;
         board[i+48] = 0; board[i+64] = 0; board[i+80] = 0;
         board[i+16] = 18; board[i] = board[i + 112] + 8;
@@ -482,7 +477,7 @@ int main() {
     if (!strcmp(command, "nopost\n")) { post = 0; continue; }
     if (!strcmp(command, "go\n")) { think(); continue; }
     if (command[0] >= 'a' && command[0] <= 'z' &&
-          command[1] >= '0' && command[1] <= '9') {
+    command[1] >= '0' && command[1] <= '9') {
       Move move = parseMove(command);
       if (move.pce == 0) { printf("Illegal move: %s\n", command); continue; }
       else { setHash(); make(move); }
