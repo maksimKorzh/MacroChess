@@ -16,20 +16,35 @@ int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
 { -16, -1, 16, 1,-17, -15, 17, 15 }, { 15, 16, 17 }, { -33, -31, 33, 31,
 -18, -14, 18, 14 }, { -17, -15, 17, 15 }, {-16, -1, 16, 1 }, { -16, -1, 16, 1,
 -17, -15, 17, 15 }}, material[] = { 0, 0, 100, 320, 330, 500, 900 }, pst[128],
-pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63,
-st = 1000; Move pvTable[64][64], killMoves[2][64];
+pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
+st = 1000, cli = 1, post; Move pvTable[64][64], killMoves[2][64];
 
 void printBoard() {
-  char p[] = ".kpnbrq--KPNBRQ";
-  for (int rank = 0; rank < 8; rank++) {
-    for (int file = 0; file < 16; file++) {
+  printf("\n");
+  for (int row = 0; row < 8; row++) {
+    for (int col = 0; col < 16; col++) {
+      if (col == 0)
+      printf(" %d  ", flip ? row + 1:8 - row);
+      int file, rank;
+      if (flip) {
+        file = 8 - 1 - col;
+        rank = 8 - 1 - row;
+      } else { file = col; rank = row; }
       int sq = rank * 16 + file;
-      if (file == 0) printf(" %d  ", 8 - rank);
-      if (!(sq & 0x88)) {
+      if (sq & 0x88) continue;
+      #ifdef WIN64
+        char p[] = ".kpnbrq--KPNBRQ";
         printf("%c ", p[board[sq] & 15]);
-      }
+      # else
+        const char *pieces[] = {
+          ".", "\u265a", "\u265f", "\u265e", "\u265d", "\u265c", "\u265b", " ",
+          " ", "\u2654", "\u2659", "\u2658", "\u2657", "\u2656", "\u2655"
+      }; printf("%s ", pieces[board[sq] & 15]);
+      #endif
     } printf("\n");
-  } printf("\n    a b c d e f g h\n\n");
+  } if (flip == 0)
+  printf("\n    a b c d e f g h\n\n");
+  else printf("\n    h g f e d c b a\n\n");
 }
 
 int attack(int sq, int col) {
@@ -304,8 +319,14 @@ int search(int depth,int ply,int alpha,int beta){
 }
 
 int main() {
+  printf("MacroChess by CMK\n");
+  printf("Type \"help\" if stuck\n");
   signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
-    if (!strcmp(command, "new\n")) {
+    if (!strcmp(command, "xboard\n")) { cli = 0; post = 1; continue; }
+    if (!strncmp(command, "protover", 8)) {
+      printf("feature myname=\"MacroChess\" done=1\n");
+      fflush(stdout); continue;
+    } if (!strcmp(command, "new\n")) {
       srand(0);
       for (int col = 0; col < 2; col++) for (int t = 0; t < 7; t++)
       for (int sq = 0; sq < 120; sq++) hashPiece[col][t][sq] = rand();
@@ -324,18 +345,21 @@ int main() {
       board[120] = 13; board[124] = 12; board[127] = 14;
       for (int row = 0; row < 8; row++) for (int col = 0; col < 8; col++)
       pst[16*row+col] = 28.25-((col-3.5)*(col-3.5))-((row-3.5)*(row-3.5));
-      gamePly = 0; force = 0; setHash(); continue;
-    } if (!strncmp(command, "protover", 8)) {
-      printf("feature myname=\"MacroChess\" done=1\n"); continue;
-    } if (!strncmp(command, "time\n", 4)) {
+      gamePly = 0; force = 0; setHash();
+      if (cli) { printBoard(); } continue;
+    } if (!strncmp(command, "time", 4)) {
       st = (atoi(command + 5) * 10) / 30; sd = 63; continue;
     } if (!strcmp(command, "white\n")) { force = 0; side = 8; continue; }
     if (!strcmp(command, "black\n")) { force = 0; side = 16; continue; }
     if (!strcmp(command, "force\n")) { force = 1; continue; }
-    if (!strncmp(command, "st\n", 2)) {
+    if (!strncmp(command, "st", 2)) {
       st = atoi(command + 3) * 1000; sd = 63; continue;
-    } if (!strncmp(command, "sd\n", 2)) {
+    } if (!strncmp(command, "sd", 2)) {
       sd = atoi(command + 3); st = 1e6; continue;
+    } if (!strcmp(command, "post\n")) {
+      post = 1; continue;
+    } if (!strcmp(command, "nopost\n")) {
+      post = 0; continue;
     } if ((!strcmp(command, "go\n") && (command[1]=9)) ||
        (command[0] >= 'a' && command[0] <= 'z' &&
         command[1] >= '0' && command[1] <= '9')) {
@@ -355,41 +379,54 @@ int main() {
           case 'N': prom = 3; break;
           default: prom = 0;
         }
-      } MList mList; genMoves(&mList, 0);
+      } MList mList; genMoves(&mList, 0); int isLegal = 0;
       for (int i = 0; i < mList.count; i++) {
         Move move = mList.moves[i];
         if (src == move.src && dst == move.dst && prom == move.prom) {
-          make(move); break;
-        }} if (force == 0) {
-        tick = getTimeMs(); stop = 0; nodes = 0;
-        memset(pvTable,0,sizeof(pvTable));
-        memset(pvLength,0,sizeof(pvLength));
-        memset(killMoves,0,sizeof(killMoves));
-        memset(histScores,0,sizeof(histScores));
-        Move pvMove; for (int d = 1; d <= sd; d++) {
+          make(move); isLegal = 1; if(cli) { printBoard(); } break;
+        }} if (isLegal == 0 && command[1] != 9) {
+          printf("Illegal move: %s", command); continue;
+        } if (force == 0) {
+          tick = getTimeMs(); stop = 0; nodes = 0;
+          memset(pvTable,0,sizeof(pvTable));
+          memset(pvLength,0,sizeof(pvLength));
+          memset(killMoves,0,sizeof(killMoves));
+          memset(histScores,0,sizeof(histScores));
+          Move pvMove; for (int d = 1; d <= sd; d++) {
           int s = search(d, 0, -50000, 50000);
           if (stop) { break; } pvMove = pvTable[0][0];
-          printf("%d %d %d %d ", d, s, (getTimeMs() - tick) / 10, nodes);
-          for (int i = 0; i < pvLength[0]; i++) {
-            Move move = pvTable[0][i];
-            printf("%c%c%c%c%c", (move.src & 7) + 'a',
-            8 - ((move.src >> 4) & 7) + '0', (move.dst & 7) + 'a',
-            8 - (move.dst >> 4 & 7) + '0', " --nbrq"[move.prom]);
-            if (i < pvLength[0] - 1 && move.prom) printf(" ");
-          } printf("\n"); if (abs(s) > 48000) break;
+          if (post) { printf("%d %d %d %d ", d, s, (getTimeMs() - tick) / 10, nodes);
+            for (int i = 0; i < pvLength[0]; i++) {
+              Move move = pvTable[0][i];
+              printf("%c%c%c%c%c", (move.src & 7) + 'a',
+              8 - ((move.src >> 4) & 7) + '0', (move.dst & 7) + 'a',
+              8 - (move.dst >> 4 & 7) + '0', " --nbrq"[move.prom]);
+              if (i < pvLength[0] - 1 && move.prom) printf(" ");
+            } printf("\n"); fflush(stdout); } if (abs(s) > 48000) break;
         } make(pvMove); printf("move %c%c%c%c%c\n", (pvMove.src & 7) + 'a',
         8 - ((pvMove.src >> 4) & 7) + '0', (pvMove.dst & 7) + 'a',
         8 - ((pvMove.dst >> 4) & 7) + '0', " --nbrq"[pvMove.prom]);
-        fflush(stdout); } continue;
-    } if (!strcmp(command, "undo\n")) { if (gamePly > 0) undo(); continue; }
+        fflush(stdout); if (cli) printBoard(); } continue;
+    } if (!strcmp(command, "undo\n")) { if (gamePly > 0) undo();
+      if (cli) { printBoard(); } continue; }
     if (!strncmp(command, "perft", 5)) {
       tick = getTimeMs(); nodes = 0;
       int d = atoi(command + 6);
-      printf("Perft depth %d ", d); perft(d);
+      if (cli == 0) { printBoard(); } printf("Perft depth %d ", d); perft(d);
       int time = getTimeMs() - tick;
       printf("nodes %d time %d\n", nodes, time);
       continue;
+    } if (!strcmp(command, "help\n")) {
+      printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
+      printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
+      printf("st 5\tfixed time\nsd 8\tfixed depth\npost\tprint PV lines\n");
+      printf("nopost\tthink quietly\ngo\tengine move\ne2e4\tuser move\n");
+      printf("undo\tundo move\nperft 5\trun test\nboard\tprint board\n");
+      printf("flip\tflip board\nhelp\tthis reference\nquit\texit program\n\n");
     } if (!strcmp(command, "board\n")) { printBoard(); continue; }
+    if (!strcmp(command, "flip\n")) {
+      flip ^= 1; if (cli) printBoard(); continue;
+    } if (!strcmp(command, "cli\n")) { cli = 1; post = 0; printBoard(); continue; }
     if (!strcmp(command, "quit\n")) break;
   } while (fgets(command, sizeof(command), stdin));
   return 0;
