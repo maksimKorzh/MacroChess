@@ -433,12 +433,11 @@ void think() {
       Move move = pvTable[0][i];
       printf("%s", moveStr(move));
       if (i < pvLength[0] - 1) printf(" ");
-    } printf("\n");
+    } printf("\n"); fflush(stdout);
     } if (abs(s) > 48000) break;
-  } if (bestMove.pce == 0) return;
-  make(bestMove); printf("move ");
-  printf("%s", moveStr(bestMove)); printf("\n");
-  if (cli) { printResult(); printBoard(); } fflush(stdout);
+  } if (bestMove.pce == 0) return; make(bestMove); printf("move ");
+  printf("%s", moveStr(bestMove)); printf("\n"); fflush(stdout);
+  if (cli) { printResult(); printBoard(); }
 }
 
 int main() {
