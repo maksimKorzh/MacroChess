@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <time.h>
 #ifdef WIN64
   #include "windows.h"
 #else
@@ -9,7 +10,7 @@
 #endif
 
 typedef struct { int src, dst, capSq, pce, capPce, prom, score; } Move;
-typedef struct { Move moves[256]; int count; } MList;
+typedef struct { Move moves[512]; int count; } MList;
 typedef struct { Move move; int side, ep, castle, fifty, hash; } Game;
 Game game[1024]; int side, ep, castle, fifty, hash, nodes, gamePly;
 int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
@@ -17,7 +18,7 @@ int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
 -18, -14, 18, 14 }, { -17, -15, 17, 15 }, {-16, -1, 16, 1 }, { -16, -1, 16, 1,
 -17, -15, 17, 15 }}, material[] = { 0, 0, 100, 320, 330, 500, 900 }, pst[128],
 pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
-st = 1000, cli = 1, post; Move pvTable[64][64], killMoves[2][64];
+st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
 void printBoard() {
   printf("\n");
@@ -277,14 +278,19 @@ int quiesce(int ply, int alpha, int beta) {
   } return alpha;
 }
 
+int reps() {
+  int reps = 0;
+  for (int i = gamePly - fifty; i < gamePly; i++)
+    if (game[i].hash == hash) reps++;
+  return reps;
+}
+
 int search(int depth,int ply,int alpha,int beta){
   if (stop) { return 0; } int legalMoves = 0, score = 0;
   if (depth == 0) { return quiesce(ply, alpha, beta); } nodes++;
   if ((nodes & 1023) == 0) if ((getTimeMs() - tick) >= st) stop = 1;
-  pvLength[ply] = ply; int reps = 0;
-  for (int i = gamePly - fifty; i < gamePly; i++)
-    if (game[i].hash == hash) reps++;
-  if (ply && reps) return 0;
+  pvLength[ply] = ply; 
+  if (ply && reps()) return 0;
   if (ply >= 62) return eval();
   if (gamePly >= 1022) return eval();
   int check = inCheck(side);
@@ -318,9 +324,126 @@ int search(int depth,int ply,int alpha,int beta){
   return alpha;
 }
 
+char *moveStr(Move move) {
+  static char mStr[5]; mStr[0] = (move.src & 7) + 'a',
+  mStr[1] = 8 - ((move.src >> 4) & 7) + '0', mStr[2] = (move.dst & 7) + 'a',
+  mStr[3] = 8 - ((move.dst >> 4) & 7) + '0', mStr[4] = "\0--nbrq"[move.prom];
+  return mStr;
+}
+
+char *gameStr() {
+  static char gStr[2048]; int len = 0;
+  gStr[0] = '\0'; for (int i = 0; i < gamePly; i++) {
+    len += sprintf(gStr + len, "%s ", moveStr(game[i].move));
+  } return gStr;
+}
+
+Move parseMove(char *moveStr) {
+  Move illegal = { 0 };
+  int srcFile = moveStr[0] - 'a';
+  int srcRank = 8 - (moveStr[1] - '0');
+  int dstFile = moveStr[2] - 'a';
+  int dstRank = 8 - (moveStr[3] - '0');
+  int src = srcRank * 16 + srcFile;
+  int dst = dstRank * 16 + dstFile;
+  int prom = moveStr[4] & 0x5f;
+  if (prom) {
+    switch (prom) {
+      case 'Q': prom = 6; break; case 'R': prom = 5; break;
+      case 'B': prom = 4; break; case 'N': prom = 3; break;
+      default: prom = 0;
+    }
+  } MList mList; genMoves(&mList, 0);
+  for (int i = 0; i < mList.count; i++) {
+    Move move = mList.moves[i];
+    if (src == move.src && dst == move.dst && prom == move.prom) {
+      if (make(move)) { undo(); return move; }
+    }
+  } return illegal;
+}
+
+void printResult() {
+  MList mList; genMoves(&mList, 0);
+  int legalMoves = 0;
+  for (int i = 0; i < mList.count; i++) {
+    if (make(mList.moves[i]) == 0) continue;
+    legalMoves++; undo();
+  } if (legalMoves == 0) {
+    if (inCheck(side)) {
+      if (side == 8) {
+        printf("0-1 { Black mates }\n");
+      } else printf("1-0 { White mates }\n");
+    } else printf("1/2-1/2 { Stalemate }\n");
+  } else if (reps() == 2) printf("1/2-1/2 { Draw by repetition }\n");
+  else if (fifty >= 100) printf("1/2-1/2 { Draw by fifty move rule }\n");
+}
+
+void openBook() {
+  bookFile = fopen("book.txt", "r");
+  if (bookFile == 0) printf("Opening book missing\n");
+}
+
+int bookMove() {
+  MList bookMoves;
+  bookMoves.count = 0;
+  char bookLine[2048];
+  char *gameLine = gameStr();
+  if (bookFile != NULL) {
+    fseek(bookFile, 0, SEEK_SET);
+    while (fgets(bookLine, 2048, bookFile)) {
+      int match = 1;
+      for (int i = 0; i<strlen(gameLine); i++) {
+        if (bookLine[i] == '\0' ||
+            bookLine[i] != gameLine[i]) {
+          match = 0; break;
+        }
+      } if (match && bookMoves.count < 512) {
+        char *next = &bookLine[strlen(gameLine)];
+        Move move = parseMove(next);
+        bookMoves.moves[bookMoves.count] = move;
+        bookMoves.count++;
+      }
+    }
+  } if (bookMoves.count == 0) return 0;
+  srand(time(NULL)); int rIndex = rand() % bookMoves.count;
+  Move bestMove = bookMoves.moves[rIndex];
+  make(bestMove); if (cli) printf("Book ");
+  printf("move %s", moveStr(bestMove)); printf("\n");
+  if (cli) { printResult(); printBoard(); }
+  fflush(stdout); return 1;
+}
+
+void closeBook() {
+  if (bookFile) fclose(bookFile);
+  bookFile = NULL;
+}
+
+void think() {
+  if (bookMove()) return;
+  tick = getTimeMs(); stop = 0; nodes = 0;
+  memset(pvTable,0,sizeof(pvTable));
+  memset(pvLength,0,sizeof(pvLength));
+  memset(killMoves,0,sizeof(killMoves));
+  memset(histScores,0,sizeof(histScores));
+  Move bestMove = { 0 }; for (int d = 1; d <= sd; d++) {
+    int s = search(d, 0, -50000, 50000);
+    if (stop) { break; } bestMove = pvTable[0][0];
+    if (post) { printf("%d %d %d %d ", d, s, (getTimeMs()-tick) / 10, nodes);
+    for (int i = 0; i < pvLength[0]; i++) {
+      Move move = pvTable[0][i];
+      printf("%s", moveStr(move));
+      if (i < pvLength[0] - 1) printf(" ");
+    } printf("\n");
+    } if (abs(s) > 48000) break;
+  } if (bestMove.pce == 0) return;
+  make(bestMove); printf("move ");
+  printf("%s", moveStr(bestMove)); printf("\n");
+  if (cli) { printResult(); printBoard(); } fflush(stdout);
+}
+
 int main() {
   printf("MacroChess by CMK\n");
-  printf("Type \"help\" if stuck\n");
+  printf("Type \"help\" if stuck\n"); openBook();
   signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
     if (!strcmp(command, "xboard\n")) { cli = 0; post = 1; continue; }
     if (!strncmp(command, "protover", 8)) {
@@ -349,73 +472,30 @@ int main() {
       if (cli) { printBoard(); } continue;
     } if (!strncmp(command, "time", 4)) {
       st = (atoi(command + 5) * 10) / 30; sd = 63; continue;
-    } if (!strcmp(command, "white\n")) { force = 0; side = 8; continue; }
-    if (!strcmp(command, "black\n")) { force = 0; side = 16; continue; }
-    if (!strcmp(command, "force\n")) { force = 1; continue; }
-    if (!strncmp(command, "st", 2)) {
+    } if (!strncmp(command, "st", 2)) {
       st = atoi(command + 3) * 1000; sd = 63; continue;
     } if (!strncmp(command, "sd", 2)) {
       sd = atoi(command + 3); st = 1e6; continue;
-    } if (!strcmp(command, "post\n")) {
-      post = 1; continue;
-    } if (!strcmp(command, "nopost\n")) {
-      post = 0; continue;
-    } if ((!strcmp(command, "go\n") && (command[1]=9)) ||
-       (command[0] >= 'a' && command[0] <= 'z' &&
-        command[1] >= '0' && command[1] <= '9')) {
-      if (command[1] == 0) force = 0;
-      int srcFile = command[0] - 'a';
-      int srcRank = 8 - (command[1] - '0');
-      int dstFile = command[2] - 'a';
-      int dstRank = 8 - (command[3] - '0');
-      int src = srcRank * 16 + srcFile;
-      int dst = dstRank * 16 + dstFile;
-      int prom = command[4] & 0x5f;
-      if (prom) {
-        switch (prom) {
-          case 'Q': prom = 6; break;
-          case 'R': prom = 5; break;
-          case 'B': prom = 4; break;
-          case 'N': prom = 3; break;
-          default: prom = 0;
-        }
-      } MList mList; genMoves(&mList, 0); int isLegal = 0;
-      for (int i = 0; i < mList.count; i++) {
-        Move move = mList.moves[i];
-        if (src == move.src && dst == move.dst && prom == move.prom) {
-          make(move); isLegal = 1; if(cli) { printBoard(); } break;
-        }} if (isLegal == 0 && command[1] != 9) {
-          printf("Illegal move: %s", command); continue;
-        } if (force == 0) {
-          tick = getTimeMs(); stop = 0; nodes = 0;
-          memset(pvTable,0,sizeof(pvTable));
-          memset(pvLength,0,sizeof(pvLength));
-          memset(killMoves,0,sizeof(killMoves));
-          memset(histScores,0,sizeof(histScores));
-          Move pvMove; for (int d = 1; d <= sd; d++) {
-          int s = search(d, 0, -50000, 50000);
-          if (stop) { break; } pvMove = pvTable[0][0];
-          if (post) { printf("%d %d %d %d ", d, s, (getTimeMs() - tick) / 10, nodes);
-            for (int i = 0; i < pvLength[0]; i++) {
-              Move move = pvTable[0][i];
-              printf("%c%c%c%c%c", (move.src & 7) + 'a',
-              8 - ((move.src >> 4) & 7) + '0', (move.dst & 7) + 'a',
-              8 - (move.dst >> 4 & 7) + '0', " --nbrq"[move.prom]);
-              if (i < pvLength[0] - 1 && move.prom) printf(" ");
-            } printf("\n"); fflush(stdout); } if (abs(s) > 48000) break;
-        } make(pvMove); printf("move %c%c%c%c%c\n", (pvMove.src & 7) + 'a',
-        8 - ((pvMove.src >> 4) & 7) + '0', (pvMove.dst & 7) + 'a',
-        8 - ((pvMove.dst >> 4) & 7) + '0', " --nbrq"[pvMove.prom]);
-        fflush(stdout); if (cli) printBoard(); } continue;
+    } if (!strcmp(command, "white\n")) { force = 0; side = 8; continue; }
+    if (!strcmp(command, "black\n")) { force = 0; side = 16; continue; }
+    if (!strcmp(command, "force\n")) { force = 1; continue; }
+    if (!strcmp(command, "post\n")) { post = 1; continue; }
+    if (!strcmp(command, "nopost\n")) { post = 0; continue; }
+    if (!strcmp(command, "go\n")) { think(); continue; }
+    if (command[0] >= 'a' && command[0] <= 'z' &&
+          command[1] >= '0' && command[1] <= '9') {
+      Move move = parseMove(command);
+      if (move.pce == 0) { printf("Illegal move: %s\n", command); continue; }
+      else { setHash(); make(move); }
+      if (cli) { printResult(); printBoard(); }
+      if (force == 0) { think(); continue; }
     } if (!strcmp(command, "undo\n")) { if (gamePly > 0) undo();
       if (cli) { printBoard(); } continue; }
     if (!strncmp(command, "perft", 5)) {
       tick = getTimeMs(); nodes = 0;
-      int d = atoi(command + 6);
-      if (cli == 0) { printBoard(); } printf("Perft depth %d ", d); perft(d);
-      int time = getTimeMs() - tick;
-      printf("nodes %d time %d\n", nodes, time);
-      continue;
+      int d = atoi(command + 6); if (cli == 0) printBoard();
+      printf("Perft depth %d ", d); perft(d); int time = getTimeMs() - tick;
+      printf("nodes %d time %d\n", nodes, time); continue;
     } if (!strcmp(command, "help\n")) {
       printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
       printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
@@ -429,5 +509,5 @@ int main() {
     } if (!strcmp(command, "cli\n")) { cli = 1; post = 0; printBoard(); continue; }
     if (!strcmp(command, "quit\n")) break;
   } while (fgets(command, sizeof(command), stdin));
-  return 0;
+  closeBook(); return 0;
 }
