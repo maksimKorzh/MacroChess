@@ -9,3 +9,6 @@ CLI chess engine with Winboard/Xboard support
  - Undo moves
  - Search time/depth controls
  - built-in perft test
+
+# How to compile it?
+**gcc -Wall -O3 -fexpensive-optimizations MacroChess.c -o MacroChess**
