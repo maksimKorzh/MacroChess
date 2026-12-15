@@ -1,0 +1,396 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <signal.h>
+#ifdef WIN64
+  #include "windows.h"
+#else
+  #include "sys/time.h"
+#endif
+
+typedef struct { int src, dst, capSq, pce, capPce, prom, score; } Move;
+typedef struct { Move moves[256]; int count; } MList;
+typedef struct { Move move; int side, ep, castle, fifty, hash; } Game;
+Game game[1024]; int side, ep, castle, fifty, hash, nodes, gamePly;
+int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
+{ -16, -1, 16, 1,-17, -15, 17, 15 }, { 15, 16, 17 }, { -33, -31, 33, 31,
+-18, -14, 18, 14 }, { -17, -15, 17, 15 }, {-16, -1, 16, 1 }, { -16, -1, 16, 1,
+-17, -15, 17, 15 }}, material[] = { 0, 0, 100, 320, 330, 500, 900 }, pst[128],
+pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63,
+st = 1000; Move pvTable[64][64], killMoves[2][64];
+
+void printBoard() {
+  char p[] = ".kpnbrq--KPNBRQ";
+  for (int rank = 0; rank < 8; rank++) {
+    for (int file = 0; file < 16; file++) {
+      int sq = rank * 16 + file;
+      if (file == 0) printf(" %d  ", 8 - rank);
+      if (!(sq & 0x88)) {
+        printf("%c ", p[board[sq] & 15]);
+      }
+    } printf("\n");
+  } printf("\n    a b c d e f g h\n\n");
+}
+
+int attack(int sq, int col) {
+  for (int pceType = 1; pceType < 7; pceType++) {
+    int pce = pceType | col; if (pceType == 2) {
+      int dir = ((col == 8) ? 16 : -16);
+      for (int cap = -1; cap <= 1; cap += 2) {
+        int src = sq + dir + cap;
+        if (!(src & 0x88) && board[src] == pce) return 1;
+      }
+    } else { int slider = pceType & 0x04;
+      for (int d = 0; d < 8; d++) {
+        int dir = offsets[pceType][d];
+        if (dir == 0) { break; } int src = sq; do { 
+          src += dir; if (src & 0x88) break; int att = board[src];
+          if (att != 0) { if (att == pce) { return 1; } break; }
+        } while (slider);
+      }
+    }
+  } return 0;
+}
+
+void genMoves(MList *mList, int caps) {
+  if (mList) { mList->count = 0; } for (int src = 0; src < 120; src++) {
+    int pce = board[src]; if ((src & 0x88) || ((pce & side) == 0)) continue;
+    int pceType = pce & 7; for (int i = 0; i < 8; i++) {
+      int dir = offsets[pceType][i]; if (dir == 0) break;
+      if (pce == 10) { dir *= -1; } int dst = src + dir;
+      while (1) { if (dst & 0x88) { break; } int capSq = dst;
+        if (pceType == 2 && dst == ep) capSq ^= 16;
+        int capPce = board[capSq]; if (capPce & side) break;
+        if (pceType == 2) {
+          if (!((dst - src) & 7) && capPce) break;
+          if (((dst - src) & 7) && capPce == 0) break;
+        } if (pceType == 2 && ((dst >> 4) == (side == 8 ? 0 : 7))) {
+          for (int prom = 6; prom > 2; prom--) {
+            if (caps == 0) mList->moves[mList->count++] = (Move) {
+              src, dst, capSq, pce, capPce, prom, 0
+            }; else if (caps && capPce) mList->moves[mList->count++] = (Move) {
+              src, dst, capSq, pce, capPce, prom, 0
+            };}} else if (caps == 0) mList->moves[mList->count++] = (Move)
+          { src, dst, capSq, pce, capPce, 0, 0 };
+        else if (caps && capPce) mList->moves[mList->count++] = (Move)
+          { src, dst, capSq, pce, capPce, 0, 0 };
+        if (pceType == 2) {
+          if ((src >> 4) != ((side == 8) ? 6 : 1)) break;
+          if ((dst >> 4) != ((side == 8) ? 5 : 2)) break;
+        } else if (pceType == 1) {
+          if ((dir != 1) && (dir != -1)) break;
+          if (dir == 1) {
+            if (side == 8 && (castle & 1) == 0) break;
+            if (side == 16 && !(castle & 4)) break;
+            if (board[src + 1] || board[src + 2]) break;
+            if (attack(src, 24 - side) || attack(src + 1, 24 - side)) break;
+          } if (dir == -1) {
+            if (side == 8 && !(castle & 2)) break;
+            if (side == 16 && !(castle & 8)) break;
+            if (board[src - 1] || board[src - 2] || board[src - 3]) break;
+            if (attack(src, 24 - side) || attack(src - 1, 24 - side)) break;
+          } if (src != ((side == 8) ? 116: 4)) break;
+          if (abs(src-dst) > 1) break;
+        } if (capPce & (24 - side)) break;
+        if ((pceType & 4) == 0 && pceType != 2 && pceType != 1) break;
+        dst += dir;
+      }
+    }
+  }
+}
+
+int inCheck(int color) {
+  return attack(kingSq[color >> 4], 24 - color);
+}
+
+void setHash() {
+  hash = 0; for (int sq = 0; sq < 120; sq++) {
+    if (sq & 0x88) { continue; } int pce = board[sq], col = -1;
+    if (pce == 0) { continue; } col = pce & 8 ? 0 : 1;
+    if (col >= 0) hash ^= hashPiece[col][pce & 7][sq];
+  } if (side == 16) hash ^= hashSide;
+}
+
+void undo() {
+  gamePly--;
+  Move move = game[gamePly].move;
+  side = game[gamePly].side;
+  ep = game[gamePly].ep;
+  castle = game[gamePly].castle;
+  fifty = game[gamePly].fifty;
+  hash = game[gamePly].hash;
+  board[move.dst] = 0;
+  board[move.src] = move.pce;
+  board[move.capSq] = move.capPce;
+  if ((move.pce & 7) == 1) kingSq[side >> 4] = move.src;
+  if ((move.pce & 7) == 1 &&
+     ((move.src == 116) || (move.src == 4))) {
+    switch(move.dst) {
+      case 118: board[119] = 13; board[117] = 0; break;
+      case 114: board[112] = 13; board[115] = 0; break;
+      case 6: board[7] = 21; board[5] = 0; break;
+      case 2: board[0] = 21; board[3] = 0; break;
+    }
+  }
+}
+
+int make(Move move) {
+  game[gamePly].move = move;
+  game[gamePly].side = side;
+  game[gamePly].ep = ep;
+  game[gamePly].castle = castle;
+  game[gamePly].fifty = fifty;
+  game[gamePly].hash = hash;
+  gamePly++;
+  board[move.capSq] = 0;
+  board[move.src] = 0;
+  board[move.dst] = move.pce;
+  if ((move.pce & 7) == 1) kingSq[side >> 4] = move.dst;
+  ep = -1; if ((move.pce & 7) == 2) {
+    int srcRank = move.src >> 4;
+    int dstRank = move.dst >> 4;
+    if (
+      (srcRank == ((side == 8) ? 6 : 1)) &&
+      (dstRank == ((side == 8) ? 4 : 3))
+    ) ep = move.dst ^ 16;
+    if ((move.dst >> 4) == (side == 8 ? 0 : 7))
+      board[move.dst] = move.prom | side;
+  } if ((move.pce & 7) == 1 && ((move.src == 116) || (move.src == 4))) {
+    switch(move.dst) {
+      case 118: board[117] = 13; board[119] = 0; break;
+      case 114: board[115] = 13; board[112] = 0; break;
+      case 6: board[5] = 21; board[7] = 0; break;
+      case 2: board[3] = 21; board[0] = 0; break;
+    }
+  } castle &= board[move.src + 8];
+  castle &= board[move.dst + 8];
+  if (move.capPce || (move.pce & 7) == 2) fifty = 0;
+  else { fifty++; } side = 24 - side;
+  if (inCheck(24 - side)) { undo(); return 0; }
+  setHash(); return 1;
+}
+
+int getTimeMs() {
+  #ifdef WIN64
+    return GetTickCount ();
+  #else
+    struct timeval t;
+    gettimeofday (&t, NULL);
+    return t.tv_sec*1000 + t.tv_usec / 1000;
+  #endif
+}
+
+void perft(int d) {
+  if (d == 0) { nodes++; return; }
+  MList mList; genMoves(&mList, 0);
+  for (int i = 0; i < mList.count; i++) {
+    Move move = mList.moves[i];
+    if (make(move) == 0) continue;
+    perft(d - 1);
+    undo();
+  }
+}
+
+int eval() {
+  int score = 0;
+  for (int sq = 0; sq < 120; sq++) {
+    if (sq & 0x88) continue;
+    int pce = board[sq];
+    if (pce) {
+      int pceType = pce & 7;
+      int value = material[pceType] + (pceType < 6 ? pst[sq] : 0);
+      score += (pce & 8) ? value : -value;
+      if (pce == 9 && (sq == 114 || sq == 118)) score += 30;
+      if (pce == 17 && (sq == 2 || sq == 6)) score -= 30;
+    }
+  } return (side == 8) ? score : -score;
+}
+
+void sortMoves(MList *mList, int ply) {
+  for (int mv = 0; mv < mList->count; mv++) {
+    Move *move = &mList->moves[mv];
+    int pvSrc = pvTable[0][ply].src;
+    int pvDst = pvTable[0][ply].dst;
+    if (move->src == pvSrc && move->dst == pvDst) 
+    { move->score = 20000; } else if (move->capPce) {
+      int att = board[move->src] & 7;
+      int vic = move->capPce & 7;
+      move->score = vic * 100 - att + 10000;
+    } else {
+      if (move->src == killMoves[0][ply].src &&
+          move->dst == killMoves[0][ply].dst)
+        move->score = 9000;
+      else if (killMoves[1][ply].src == move->src
+           && killMoves[1][ply].dst == move->dst)
+        move->score = 8000;
+      else move->score = histScores[board[move->src] & 15][move->dst];
+    }
+  } int count = mList->count;
+  for (int mv1 = 0; mv1 < count - 1; mv1++) {
+    for (int mv2 = mv1 + 1; mv2 < count; mv2++) {
+      if (mList->moves[mv1].score <
+          mList->moves[mv2].score) {
+        Move temp = mList->moves[mv1];
+        mList->moves[mv1] = mList->moves[mv2];
+        mList->moves[mv2] = temp;
+      }
+    }
+  }
+}
+
+int quiesce(int ply, int alpha, int beta) {
+  if (stop) { return 0; } nodes++;
+  if ((nodes & 1023) == 0 && (getTimeMs() - tick) >= st) stop = 1;
+  pvLength[ply] = ply; if (ply >= 62) return eval();
+  if (gamePly >= 1022) { return eval(); } int score = eval();
+  if (score >= beta) return beta;
+  if (score > alpha) alpha = score;
+  MList mList; genMoves(&mList, 1);
+  sortMoves(&mList, ply);
+  for (int i = 0; i < mList.count; i++) {
+    Move move = mList.moves[i];
+    if (make(move) == 0) continue;
+    int score = -quiesce(ply + 1, -beta, -alpha);
+    undo(); if (stop) return 0;
+    if (score > alpha) {
+      if (score >= beta) return beta;
+      alpha = score; pvTable[ply][ply] = move;
+      for (int n = ply + 1; n < pvLength[ply + 1]; n++)
+        pvTable[ply][n] = pvTable[ply + 1][n];
+      pvLength[ply] = pvLength[ply + 1];
+    }
+  } return alpha;
+}
+
+int search(int depth,int ply,int alpha,int beta){
+  if (stop) { return 0; } int legalMoves = 0, score = 0;
+  if (depth == 0) { return quiesce(ply, alpha, beta); } nodes++;
+  if ((nodes & 1023) == 0) if ((getTimeMs() - tick) >= st) stop = 1;
+  pvLength[ply] = ply; int reps = 0;
+  for (int i = gamePly - fifty; i < gamePly; i++)
+    if (game[i].hash == hash) reps++;
+  if (ply && reps) return 0;
+  if (ply >= 62) return eval();
+  if (gamePly >= 1022) return eval();
+  int check = inCheck(side);
+  if (check) depth++;
+  MList mList; genMoves(&mList, 0);
+  sortMoves(&mList, ply);
+  for (int i = 0; i < mList.count; i++) {
+    Move move = mList.moves[i];
+    if (make(move) == 0) continue;
+    legalMoves++;
+    score = -search(depth-1,ply+1,-beta,-alpha);
+    undo(); if (stop) return 0;
+    if (score > alpha) {
+      if (move.capPce == 0)
+        histScores[board[move.src] & 15] [move.dst] += depth;
+      if (score >= beta) {
+        if (move.capPce == 0) {
+          killMoves[1][ply] = killMoves[0][ply];
+          killMoves[0][ply] = move;
+        } return beta;
+      } alpha = score;
+      pvTable[ply][ply] = move;
+      for (int n = ply + 1; n < pvLength[ply + 1]; n++)
+        pvTable[ply][n] = pvTable[ply + 1][n];
+      pvLength[ply] = pvLength[ply + 1];
+    }
+  } if (legalMoves == 0) {
+    if (check) return -49000 + ply;
+    else return 0;
+  } if (fifty >= 100) return 0;
+  return alpha;
+}
+
+int main() {
+  signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
+    if (!strcmp(command, "new\n")) {
+      srand(0);
+      for (int col = 0; col < 2; col++) for (int t = 0; t < 7; t++)
+      for (int sq = 0; sq < 120; sq++) hashPiece[col][t][sq] = rand();
+      hashSide = rand();
+      side = 8; ep = -1; castle = 15; fifty = 0;
+      kingSq[0] = 116; kingSq[1] = 4;
+      for (int sq = 0; sq < 128; sq++) {
+        board[sq] = 15;
+      } int white[8] = {
+        13, 11, 12, 14, 9, 12, 11, 13
+      }; int i = 8; while (i--) {
+        board[i+112] = white[i]; board[i+96] = 10; board[i+32] = 0;
+        board[i+48] = 0; board[i+64] = 0; board[i+80] = 0;
+        board[i+16] = 18; board[i] = board[i + 112] + 8;
+      } board[8] = 7; board[12] = 3; board[15] = 11;
+      board[120] = 13; board[124] = 12; board[127] = 14;
+      for (int row = 0; row < 8; row++) for (int col = 0; col < 8; col++)
+      pst[16*row+col] = 28.25-((col-3.5)*(col-3.5))-((row-3.5)*(row-3.5));
+      gamePly = 0; force = 0; setHash(); continue;
+    } if (!strncmp(command, "protover", 8)) {
+      printf("feature myname=\"MacroChess\" done=1\n"); continue;
+    } if (!strncmp(command, "time\n", 4)) {
+      st = (atoi(command + 5) * 10) / 30; sd = 63; continue;
+    } if (!strcmp(command, "white\n")) { force = 0; side = 8; continue; }
+    if (!strcmp(command, "black\n")) { force = 0; side = 16; continue; }
+    if (!strcmp(command, "force\n")) { force = 1; continue; }
+    if (!strncmp(command, "st\n", 2)) {
+      st = atoi(command + 3) * 1000; sd = 63; continue;
+    } if (!strncmp(command, "sd\n", 2)) {
+      sd = atoi(command + 3); st = 1e6; continue;
+    } if ((!strcmp(command, "go\n") && (command[1]=9)) ||
+       (command[0] >= 'a' && command[0] <= 'z' &&
+        command[1] >= '0' && command[1] <= '9')) {
+      if (command[1] == 0) force = 0;
+      int srcFile = command[0] - 'a';
+      int srcRank = 8 - (command[1] - '0');
+      int dstFile = command[2] - 'a';
+      int dstRank = 8 - (command[3] - '0');
+      int src = srcRank * 16 + srcFile;
+      int dst = dstRank * 16 + dstFile;
+      int prom = command[4] & 0x5f;
+      if (prom) {
+        switch (prom) {
+          case 'Q': prom = 6; break;
+          case 'R': prom = 5; break;
+          case 'B': prom = 4; break;
+          case 'N': prom = 3; break;
+          default: prom = 0;
+        }
+      } MList mList; genMoves(&mList, 0);
+      for (int i = 0; i < mList.count; i++) {
+        Move move = mList.moves[i];
+        if (src == move.src && dst == move.dst && prom == move.prom) {
+          make(move); break;
+        }} if (force == 0) {
+        tick = getTimeMs(); stop = 0; nodes = 0;
+        memset(pvTable,0,sizeof(pvTable));
+        memset(pvLength,0,sizeof(pvLength));
+        memset(killMoves,0,sizeof(killMoves));
+        memset(histScores,0,sizeof(histScores));
+        Move pvMove; for (int d = 1; d <= sd; d++) {
+          int s = search(d, 0, -50000, 50000);
+          if (stop) { break; } pvMove = pvTable[0][0];
+          printf("%d %d %d %d ", d, s, (getTimeMs() - tick) / 10, nodes);
+          for (int i = 0; i < pvLength[0]; i++) {
+            Move move = pvTable[0][i];
+            printf("%c%c%c%c%c", (move.src & 7) + 'a',
+            8 - ((move.src >> 4) & 7) + '0', (move.dst & 7) + 'a',
+            8 - (move.dst >> 4 & 7) + '0', " --nbrq"[move.prom]);
+            if (i < pvLength[0] - 1 && move.prom) printf(" ");
+          } printf("\n"); if (abs(s) > 48000) break;
+        } make(pvMove); printf("move %c%c%c%c%c\n", (pvMove.src & 7) + 'a',
+        8 - ((pvMove.src >> 4) & 7) + '0', (pvMove.dst & 7) + 'a',
+        8 - ((pvMove.dst >> 4) & 7) + '0', " --nbrq"[pvMove.prom]);
+        fflush(stdout); } continue;
+    } if (!strcmp(command, "undo\n")) { if (gamePly > 0) undo(); continue; }
+    if (!strncmp(command, "perft", 5)) {
+      tick = getTimeMs(); nodes = 0;
+      int d = atoi(command + 6);
+      printf("Perft depth %d ", d); perft(d);
+      int time = getTimeMs() - tick;
+      printf("nodes %d time %d\n", nodes, time);
+      continue;
+    } if (!strcmp(command, "board\n")) { printBoard(); continue; }
+    if (!strcmp(command, "quit\n")) break;
+  } while (fgets(command, sizeof(command), stdin));
+  return 0;
+}
