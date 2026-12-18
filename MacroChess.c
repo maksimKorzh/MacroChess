@@ -28,8 +28,10 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
   #define UI_WIDTH       720
   #define UI_HEIGHT      720
   #define UI_FONT_SIZE   64
-  #define UI_FONT_PATH   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-
+  #ifndef UI_FONT_PATH
+    #define UI_FONT_PATH   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+  #endif
+  
   static SDL_Window *ui_window;
   static SDL_Renderer *ui_renderer;
   static TTF_Font *ui_font;
