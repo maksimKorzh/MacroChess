@@ -13,7 +13,11 @@ CLI chess engine with Winboard/Xboard support
  - Optional SDL2 graphic board
 
 # How to compile it?
-Use **make** for console build or **make graphics** for SDL2 one,
-both are Winboard/Xboard compatible, for graphics mode you may want to
-install SDL2 via **sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core** if you are on Linux,
-on windows you probably want to alter UI_FONT_PATH in Makefile.
+Use
+    make
+for console build or
+    make graphics**
+for SDL2 one, both are Winboard/Xboard compatible, for graphics mode on Linux you may want to
+install SDL2
+    sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core 
+on windows you probably want to alter **UI_FONT_PATH** in Makefile.
