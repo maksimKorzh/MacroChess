@@ -21,3 +21,20 @@ for SDL2 one, both are Winboard/Xboard compatible, for graphics mode on Linux yo
 install SDL2
     sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core 
 on windows you probably want to alter **UI_FONT_PATH** in Makefile.
+
+# How to compile
+For the console build, run:
+```bash
+make
+```
+For the SDL2 graphics build, run:
+```bash
+make graphics
+```
+Both builds are Winboard/Xboard compatible.
+
+On Linux, install SDL2 and the required fonts for graphics mode:
+```bash
+sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
+```
+On Windows, you may need to adjust `UI_FONT_PATH` in the Makefile to point to your installed font.
