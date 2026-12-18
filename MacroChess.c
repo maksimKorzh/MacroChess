@@ -20,7 +20,182 @@ int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
 pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
 st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
+#ifdef GRAPHICS
+  #include <SDL2/SDL.h>
+  #include <SDL2/SDL_ttf.h>
+  #include <sys/select.h>
+  #include <unistd.h>
+  #define UI_WIDTH       720
+  #define UI_HEIGHT      720
+  #define UI_FONT_SIZE   64
+  #define UI_FONT_PATH   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+
+  static SDL_Window *ui_window;
+  static SDL_Renderer *ui_renderer;
+  static TTF_Font *ui_font;
+  static SDL_Texture *ui_pieces[15];
+  static int ui_open = 0;
+
+  static void ui_draw(void) {
+    if (!ui_open) { return; } int width, height;
+    SDL_GetWindowSize(ui_window, &width, &height);
+    int cell = height / 8; if (width / 8 < cell) cell = width / 8;
+    int bx = (width - cell * 8) / 2, by = (height - cell * 8) / 2;
+    SDL_SetRenderDrawColor(ui_renderer, 0, 0, 0, 255);
+    SDL_RenderClear(ui_renderer);
+    for (int row = 0; row < 8; row++) {
+      for (int col = 0; col < 8; col++) {
+        int file, rank; if (flip) {
+          file = 8 - 1 - col;
+          rank = 8 - 1 - row;
+        } else { file = col; rank = row; }
+        int sq = rank * 16 + file; if ((rank + file) & 1)
+        SDL_SetRenderDrawColor(ui_renderer, 181, 136, 99, 255);
+        else SDL_SetRenderDrawColor(ui_renderer, 240, 217, 181, 255);
+        SDL_Rect square = { bx + col * cell, by + row * cell, cell, cell };
+        SDL_RenderFillRect(ui_renderer, &square);
+        if (ui_font) {
+          SDL_Color coordColor;
+          if ((rank + file) & 1) coordColor = (SDL_Color){ 240, 217, 181, 255 };
+          else coordColor = (SDL_Color){ 181, 136, 99, 255 };
+          char label[2]; if (row == 7) {
+            label[0] = 'a' + file;
+            label[1] = '\0';
+            TTF_Font *coordFont = TTF_OpenFont(UI_FONT_PATH, 16);
+            SDL_Surface *surface = TTF_RenderText_Blended(
+              coordFont, label, coordColor
+            ); TTF_CloseFont(coordFont);
+            if (surface) {
+              SDL_Texture *text = SDL_CreateTextureFromSurface(
+                ui_renderer, surface
+              ); SDL_Rect pos = {
+                square.x + + cell - surface->h,
+                square.y + cell - surface->h - 3,
+                surface->w, surface->h
+              }; SDL_RenderCopy(ui_renderer, text, NULL, &pos);
+              SDL_DestroyTexture(text);
+              SDL_FreeSurface(surface);
+            }
+          } if (col == 0) {
+            label[0] = '8' - rank; label[1] = '\0';
+            TTF_Font *coordFont = TTF_OpenFont(UI_FONT_PATH, 16);
+            SDL_Surface *surface = TTF_RenderText_Blended(
+              coordFont, label, coordColor
+            ); TTF_CloseFont(coordFont);
+            if (surface) {
+              SDL_Texture *text = SDL_CreateTextureFromSurface(
+                ui_renderer, surface
+              ); SDL_Rect pos = {
+                  square.x + 4, square.y + 2,
+                  surface->w, surface->h
+              }; SDL_RenderCopy(ui_renderer, text, NULL, &pos);
+              SDL_DestroyTexture(text);
+              SDL_FreeSurface(surface);
+            }
+          }
+        } int piece = board[sq] & 15;
+        if (piece == 0 || piece == 7 || piece == 8 || piece >= 15) continue;
+        SDL_Texture *texture = ui_pieces[piece];
+        if (!texture) { continue; }int tw, th;
+        SDL_QueryTexture(texture, NULL, NULL, &tw, &th);
+        SDL_Rect dst = {
+            bx + col * cell + (cell - tw) / 2,
+            by + row * cell + (cell - th) / 2,
+            tw, th
+        }; if (piece & 8) {
+          SDL_Rect outline = dst;
+          SDL_SetTextureColorMod(ui_pieces[piece], 35, 35, 35);
+          outline.x -= 2;
+          SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &outline);
+          outline.x += 4;
+          SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &outline);
+          outline.x -= 2; outline.y -= 2;
+          SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &outline);
+          outline.y += 4;
+          SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &outline);
+          SDL_SetTextureColorMod(ui_pieces[piece], 255, 255, 255);
+        } SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &dst);
+      }
+    } SDL_RenderPresent(ui_renderer);
+  }
+
+  static void ui_events(void) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) if (event.type == SDL_QUIT) ui_open = 0;
+    if (ui_open) ui_draw();
+  }
+
+  static void ui_init(void) {
+    SDL_Init(SDL_INIT_VIDEO);
+    TTF_Init(); ui_window = SDL_CreateWindow(
+      "MacroChess",
+      SDL_WINDOWPOS_CENTERED,
+      SDL_WINDOWPOS_CENTERED,
+      UI_WIDTH,
+      UI_HEIGHT,
+      SDL_WINDOW_RESIZABLE
+    ); ui_renderer = SDL_CreateRenderer(
+      ui_window, -1, SDL_RENDERER_ACCELERATED
+    ); ui_font = TTF_OpenFont(UI_FONT_PATH, UI_FONT_SIZE);
+    if (!ui_window || !ui_renderer || !ui_font) {
+      fprintf(stderr, "SDL error: %s\n", SDL_GetError());
+      exit(1);
+    } char *piece_symbols[15] = {
+      "", "♚", "♟", "♞", "♝", "♜", "♛",
+      "", "", "♚", "♟", "♞", "♝", "♜", "♛"
+    }; for (int i = 1; i < 15; i++) {
+      if (i == 7 || i == 8) continue;
+      SDL_Color color = i < 8
+        ? (SDL_Color){0, 0, 0, 255}
+        : (SDL_Color){255, 255, 255, 255};
+      SDL_Surface *surface = TTF_RenderUTF8_Blended(
+          ui_font, piece_symbols[i], color
+      ); if (surface) {
+        ui_pieces[i] = SDL_CreateTextureFromSurface(
+            ui_renderer, surface
+        ); SDL_FreeSurface(surface);
+      }
+    } ui_open = 1;
+  }
+
+  static char *ui_getline(char *buffer, int size) {
+    int pos = 0; buffer[0] = '\0';
+    while (ui_open) {
+      ui_events(); fd_set set; FD_ZERO(&set); FD_SET(STDIN_FILENO, &set);
+      struct timeval timeout = {0, 16000};
+      int result = select(
+          STDIN_FILENO + 1,
+          &set, NULL, NULL, &timeout
+      ); if (result <= 0) continue;
+      char c; ssize_t n = read(STDIN_FILENO, &c, 1);
+      if (n <= 0) return NULL;
+      if (c == '\n') {
+        buffer[pos++] = '\n';
+        buffer[pos] = '\0';
+        return buffer;
+      } if (c == '\b' || c == 127) { if (pos > 0) pos--; continue; }
+      if (pos < size - 1) {
+          buffer[pos++] = c;
+          buffer[pos] = '\0';
+      }
+    } return NULL;
+  }
+
+  static void ui_close(void) {
+    for (int i = 0; i < 15; i++) {
+      if (ui_pieces[i])
+        SDL_DestroyTexture(ui_pieces[i]);
+    } if (ui_font) TTF_CloseFont(ui_font);
+    if (ui_renderer) SDL_DestroyRenderer(ui_renderer);
+    if (ui_window) SDL_DestroyWindow(ui_window);
+    TTF_Quit(); SDL_Quit();
+  }
+#endif
+
 void printBoard() {
+  #ifdef GPRAPHICS
+    ui_events();
+  #endif
   printf("\n");
   for (int row = 0; row < 8; row++) {
     for (int col = 0; col < 16; col++) {
@@ -441,6 +616,10 @@ void think() {
 }
 
 int main() {
+  #ifdef GRAPHICS
+    ui_init();
+  #endif
+
   printf("MacroChess by CMK\n");
   printf("Type \"help\" if stuck\n"); openBook();
   signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
@@ -502,6 +681,13 @@ int main() {
       flip ^= 1; if (cli) printBoard(); continue;
     } if (!strcmp(command, "cli\n")) { cli = 1; post = 0; printBoard(); continue; }
     if (!strcmp(command, "quit\n")) break;
-  } while (fgets(command, sizeof(command), stdin));
+  }
+  
+  #ifdef GRAPHICS
+    while (ui_getline(command, sizeof(command))); ui_close();
+  #else
+    while (fgets(command, sizeof(command), stdin));
+  #endif
+  
   closeBook(); return 0;
 }
