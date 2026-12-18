@@ -37,12 +37,43 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
   static TTF_Font *ui_font;
   static SDL_Texture *ui_pieces[15];
   static int ui_open = 0;
-
+  
   static void ui_draw(void) {
     if (!ui_open) { return; } int width, height;
     SDL_GetWindowSize(ui_window, &width, &height);
     int cell = height / 8; if (width / 8 < cell) cell = width / 8;
     int bx = (width - cell * 8) / 2, by = (height - cell * 8) / 2;
+    int pieceFontSize = cell * 0.85;
+    int coordSize = cell / 5;
+    if (coordSize < 8) coordSize = 8;
+    static int lastPieceFontSize = 0;
+    if (pieceFontSize != lastPieceFontSize) {
+      char *piece_symbols[15] = {
+        "", "♚", "♟", "♞", "♝", "♜", "♛",
+        "", "", "♚", "♟", "♞", "♝", "♜", "♛"
+      }; for (int i = 0; i < 15; i++) {
+        if (ui_pieces[i]) {
+          SDL_DestroyTexture(ui_pieces[i]);
+          ui_pieces[i] = NULL;
+        }
+      } TTF_Font *pieceFont = TTF_OpenFont(UI_FONT_PATH, pieceFontSize);
+      if (pieceFont) {
+        for (int i = 1; i < 15; i++) {
+          if (i == 7 || i == 8) continue;
+          SDL_Color color = i < 8
+            ? (SDL_Color){0, 0, 0, 255}
+            : (SDL_Color){255, 255, 255, 255};
+          SDL_Surface *surface = TTF_RenderUTF8_Blended(
+              pieceFont, piece_symbols[i], color
+          ); if (surface) {
+            ui_pieces[i] = SDL_CreateTextureFromSurface(
+                ui_renderer, surface
+            ); SDL_FreeSurface(surface);
+          }
+        } TTF_CloseFont(pieceFont);
+        lastPieceFontSize = pieceFontSize;
+      }
+    } TTF_Font *coordFont = TTF_OpenFont(UI_FONT_PATH, coordSize);
     SDL_SetRenderDrawColor(ui_renderer, 0, 0, 0, 255);
     SDL_RenderClear(ui_renderer);
     for (int row = 0; row < 8; row++) {
@@ -56,22 +87,20 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
         else SDL_SetRenderDrawColor(ui_renderer, 240, 217, 181, 255);
         SDL_Rect square = { bx + col * cell, by + row * cell, cell, cell };
         SDL_RenderFillRect(ui_renderer, &square);
-        if (ui_font) {
+        if (coordFont) {
           SDL_Color coordColor;
           if ((rank + file) & 1) coordColor = (SDL_Color){ 240, 217, 181, 255 };
           else coordColor = (SDL_Color){ 181, 136, 99, 255 };
           char label[2]; if (row == 7) {
             label[0] = 'a' + file;
             label[1] = '\0';
-            TTF_Font *coordFont = TTF_OpenFont(UI_FONT_PATH, 16);
             SDL_Surface *surface = TTF_RenderText_Blended(
               coordFont, label, coordColor
-            ); TTF_CloseFont(coordFont);
-            if (surface) {
+            ); if (surface) {
               SDL_Texture *text = SDL_CreateTextureFromSurface(
                 ui_renderer, surface
               ); SDL_Rect pos = {
-                square.x + + cell - surface->h,
+                square.x + cell - surface->h,
                 square.y + cell - surface->h - 3,
                 surface->w, surface->h
               }; SDL_RenderCopy(ui_renderer, text, NULL, &pos);
@@ -80,11 +109,9 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
             }
           } if (col == 0) {
             label[0] = '8' - rank; label[1] = '\0';
-            TTF_Font *coordFont = TTF_OpenFont(UI_FONT_PATH, 16);
             SDL_Surface *surface = TTF_RenderText_Blended(
               coordFont, label, coordColor
-            ); TTF_CloseFont(coordFont);
-            if (surface) {
+            ); if (surface) {
               SDL_Texture *text = SDL_CreateTextureFromSurface(
                 ui_renderer, surface
               ); SDL_Rect pos = {
@@ -118,7 +145,8 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
           SDL_SetTextureColorMod(ui_pieces[piece], 255, 255, 255);
         } SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &dst);
       }
-    } SDL_RenderPresent(ui_renderer);
+    } if (coordFont) TTF_CloseFont(coordFont);
+    SDL_RenderPresent(ui_renderer);
   }
 
   static void ui_events(void) {
@@ -129,7 +157,8 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
   static void ui_init(void) {
     SDL_Init(SDL_INIT_VIDEO);
-    TTF_Init(); ui_window = SDL_CreateWindow(
+    TTF_Init();
+    ui_window = SDL_CreateWindow(
       "MacroChess",
       SDL_WINDOWPOS_CENTERED,
       SDL_WINDOWPOS_CENTERED,
@@ -138,26 +167,12 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
       SDL_WINDOW_RESIZABLE
     ); ui_renderer = SDL_CreateRenderer(
       ui_window, -1, SDL_RENDERER_ACCELERATED
-    ); ui_font = TTF_OpenFont(UI_FONT_PATH, UI_FONT_SIZE);
-    if (!ui_window || !ui_renderer || !ui_font) {
+    );
+    if (!ui_window || !ui_renderer) {
       fprintf(stderr, "SDL error: %s\n", SDL_GetError());
       exit(1);
-    } char *piece_symbols[15] = {
-      "", "♚", "♟", "♞", "♝", "♜", "♛",
-      "", "", "♚", "♟", "♞", "♝", "♜", "♛"
-    }; for (int i = 1; i < 15; i++) {
-      if (i == 7 || i == 8) continue;
-      SDL_Color color = i < 8
-        ? (SDL_Color){0, 0, 0, 255}
-        : (SDL_Color){255, 255, 255, 255};
-      SDL_Surface *surface = TTF_RenderUTF8_Blended(
-          ui_font, piece_symbols[i], color
-      ); if (surface) {
-        ui_pieces[i] = SDL_CreateTextureFromSurface(
-            ui_renderer, surface
-        ); SDL_FreeSurface(surface);
-      }
-    } ui_open = 1;
+    }
+    ui_open = 1;
   }
 
   static char *ui_getline(char *buffer, int size) {
