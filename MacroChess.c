@@ -195,7 +195,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 #endif
 
 void printBoard() {
-  #ifdef GPRAPHICS
+  #ifdef GRAPHICS
     ui_events();
   #endif
   printf("\n");
