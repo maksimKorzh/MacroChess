@@ -10,7 +10,7 @@ CLI chess engine with Winboard/Xboard support
  - Search time/depth controls
  - Internal TXT opening book (borrowed from TSCP)
  - Built-in perft test
- - Optional SDL2 graphic board
+ - Own SDL2 based standalone GUI
 
 # How to compile it?
 Use
