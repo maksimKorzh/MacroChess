@@ -25,6 +25,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
   #include <SDL2/SDL_ttf.h>
   #include <sys/select.h>
   #include <unistd.h>
+  #define printf ui_print
   #define UI_WIDTH       720
   #define UI_HEIGHT      720
   #define UI_FONT_SIZE   64
@@ -175,7 +176,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     ui_open = 1;
   }
 
-  static char *ui_getline(char *buffer, int size) {
+  /*static char *ui_getline(char *buffer, int size) {
     int pos = 0; buffer[0] = '\0';
     while (ui_open) {
       ui_events(); fd_set set; FD_ZERO(&set); FD_SET(STDIN_FILENO, &set);
@@ -196,6 +197,66 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
           buffer[pos] = '\0';
       }
     } return NULL;
+  }*/
+  
+  static char *ui_getline(char *buffer, int size) {
+    int pos = 0; buffer[0] = '\0';
+    SDL_StartTextInput();
+    while (ui_open) {
+      SDL_Event event;
+      if (!SDL_WaitEventTimeout(&event, 16)) continue;
+      if (event.type == SDL_QUIT) {
+        ui_open = 0;
+      } else if (event.type == SDL_TEXTINPUT) {
+        int len = strlen(event.text.text);
+        if (pos + len < size - 1) {
+          memcpy(buffer + pos, event.text.text, len);
+          pos += len;
+          buffer[pos] = '\0';
+        } char title[size + 16];
+        snprintf(title, sizeof(title), "%s", buffer);
+        SDL_SetWindowTitle(ui_window, title);
+      } else if (event.type == SDL_KEYDOWN) {
+        if (event.key.keysym.sym == SDLK_RETURN ||
+            event.key.keysym.sym == SDLK_KP_ENTER) {
+          buffer[pos++] = '\n';
+          buffer[pos] = '\0';
+          SDL_StopTextInput();
+          SDL_SetWindowTitle(ui_window, "");
+          return buffer;
+        } else if (event.key.keysym.sym == SDLK_BACKSPACE && pos > 0) {
+          do { pos--; } while (pos > 0 &&
+              ((unsigned char)buffer[pos] & 0xC0) == 0x80);
+          buffer[pos] = '\0';
+          char title[size + 16];
+          snprintf(title, sizeof(title), "%s", buffer);
+          SDL_SetWindowTitle(ui_window, title);
+        } else if (event.key.keysym.sym == SDLK_ESCAPE) {
+          pos = 0;
+          buffer[0] = '\0';
+          SDL_SetWindowTitle(ui_window, "");
+        }
+      } else if (event.type == SDL_WINDOWEVENT &&
+                 (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
+                  event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)) {
+        ui_draw();
+      }
+    }
+    SDL_StopTextInput();
+    return NULL;
+  }
+  
+  static void ui_print(const char *format, ...) {
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (!buffer[0] || buffer[0] == '\n') return;
+    buffer[strcspn(buffer, "\r\n")] = '\0';
+    char title[1040];
+    snprintf(title, sizeof(title), "%s", buffer);
+    SDL_SetWindowTitle(ui_window, title);
   }
 
   static void ui_close(void) {
@@ -212,32 +273,33 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 void printBoard() {
   #ifdef GRAPHICS
     ui_events();
+  #else
+    printf("\n");
+    for (int row = 0; row < 8; row++) {
+      for (int col = 0; col < 16; col++) {
+        if (col == 0)
+        printf(" %d  ", flip ? row + 1:8 - row);
+        int file, rank;
+        if (flip) {
+          file = 8 - 1 - col;
+          rank = 8 - 1 - row;
+        } else { file = col; rank = row; }
+        int sq = rank * 16 + file;
+        if (sq & 0x88) continue;
+        #ifdef WIN64
+          char p[] = ".kpnbrq--KPNBRQ";
+          printf("%c ", p[board[sq] & 15]);
+        # else
+          const char *pieces[] = {
+            ".", "\u265a", "\u265f", "\u265e", "\u265d", "\u265c", "\u265b", " ",
+            " ", "\u2654", "\u2659", "\u2658", "\u2657", "\u2656", "\u2655"
+        }; printf("%s ", pieces[board[sq] & 15]);
+        #endif
+      } printf("\n");
+    } if (flip == 0)
+    printf("\n    a b c d e f g h\n\n");
+    else printf("\n    h g f e d c b a\n\n");
   #endif
-  printf("\n");
-  for (int row = 0; row < 8; row++) {
-    for (int col = 0; col < 16; col++) {
-      if (col == 0)
-      printf(" %d  ", flip ? row + 1:8 - row);
-      int file, rank;
-      if (flip) {
-        file = 8 - 1 - col;
-        rank = 8 - 1 - row;
-      } else { file = col; rank = row; }
-      int sq = rank * 16 + file;
-      if (sq & 0x88) continue;
-      #ifdef WIN64
-        char p[] = ".kpnbrq--KPNBRQ";
-        printf("%c ", p[board[sq] & 15]);
-      # else
-        const char *pieces[] = {
-          ".", "\u265a", "\u265f", "\u265e", "\u265d", "\u265c", "\u265b", " ",
-          " ", "\u2654", "\u2659", "\u2658", "\u2657", "\u2656", "\u2655"
-      }; printf("%s ", pieces[board[sq] & 15]);
-      #endif
-    } printf("\n");
-  } if (flip == 0)
-  printf("\n    a b c d e f g h\n\n");
-  else printf("\n    h g f e d c b a\n\n");
 }
 
 int attack(int sq, int col) {
@@ -636,15 +698,16 @@ int main() {
   #ifdef GRAPHICS
     ui_init();
   #endif
-
-  printf("MacroChess by CMK\n");
-  printf("Type \"help\" if stuck\n"); openBook();
-  signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
-    if (!strcmp(command, "xboard\n")) { cli = 0; post = 1; continue; }
-    if (!strncmp(command, "protover", 8)) {
-      printf("feature myname=\"MacroChess\" done=1\n");
-      fflush(stdout); continue;
-    } if (!strcmp(command, "new\n")) {
+  printf("MacroChess by CMK, type \"help\" if stuck\n");
+  openBook(); signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
+    #ifndef GRAPHICS
+      if (!strcmp(command, "xboard\n")) { cli = 0; post = 1; continue; }
+      if (!strncmp(command, "protover", 8)) {
+        printf("feature myname=\"MacroChess\" done=1\n");
+        fflush(stdout); continue;
+      }
+    #endif
+    if (!strcmp(command, "new\n")) {
       srand(0); for (int col = 0; col < 2; col++) for (int t = 0; t < 7; t++)
       for (int sq = 0; sq < 120; sq++) hashPiece[col][t][sq] = rand();
       hashSide = rand(); side = 8; ep = -1; castle = 15; fifty = 0;
@@ -669,7 +732,9 @@ int main() {
     } if (!strcmp(command, "white\n")) { force = 0; side = 8; continue; }
     if (!strcmp(command, "black\n")) { force = 0; side = 16; continue; }
     if (!strcmp(command, "force\n")) { force = 1; continue; }
-    if (!strcmp(command, "post\n")) { post = 1; continue; }
+    #ifndef GRAPHICS
+      if (!strcmp(command, "post\n")) { post = 1; continue; }
+    #endif
     if (!strcmp(command, "nopost\n")) { post = 0; continue; }
     if (!strcmp(command, "go\n")) { think(); continue; }
     if (command[0] >= 'a' && command[0] <= 'z' &&
@@ -687,12 +752,16 @@ int main() {
       printf("Perft depth %d ", d); perft(d); int time = getTimeMs() - tick;
       printf("nodes %d time %d\n", nodes, time); continue;
     } if (!strcmp(command, "help\n")) {
-      printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
-      printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
-      printf("st 5\tfixed time\nsd 8\tfixed depth\npost\tprint PV lines\n");
-      printf("nopost\tthink quietly\ngo\tengine move\ne2e4\tuser move\n");
-      printf("undo\tundo move\nperft 5\trun test\nboard\tprint board\n");
-      printf("flip\tflip board\nhelp\tthis reference\nquit\texit program\n\n");
+      #ifdef GRAPHICS
+        printf("Input move: e2e4 or command: new, force, go, undo, flip, st {time}, sd {depth}, quit");
+      #else
+        printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
+        printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
+        printf("st 5\tfixed time\nsd 8\tfixed depth\npost\tprint PV lines\n");
+        printf("nopost\tthink quietly\ngo\tengine move\ne2e4\tuser move\n");
+        printf("undo\tundo move\nperft 5\trun test\nboard\tprint board\n");
+        printf("flip\tflip board\nhelp\tthis reference\nquit\texit program\n\n");
+      #endif
     } if (!strcmp(command, "board\n")) { printBoard(); continue; }
     if (!strcmp(command, "flip\n")) {
       flip ^= 1; if (cli) printBoard(); continue;
