@@ -199,7 +199,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
           buffer[pos++] = '\n';
           buffer[pos] = '\0';
           SDL_StopTextInput();
-          SDL_SetWindowTitle(ui_window, " ");
+          SDL_SetWindowTitle(ui_window, "MacroChess by CMK, type \"help\" if stuck\n");
           return buffer;
         } else if (event.key.keysym.sym == SDLK_BACKSPACE && pos > 0) {
           do { pos--; } while (pos > 0 &&
@@ -211,7 +211,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
         } else if (event.key.keysym.sym == SDLK_ESCAPE) {
           pos = 0;
           buffer[0] = '\0';
-          SDL_SetWindowTitle(ui_window, " ");
+          SDL_SetWindowTitle(ui_window, "MacroChess by CMK, type \"help\" if stuck\n");
         }
       } else if (event.type == SDL_WINDOWEVENT &&
                  (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
