@@ -175,29 +175,6 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     }
     ui_open = 1;
   }
-
-  /*static char *ui_getline(char *buffer, int size) {
-    int pos = 0; buffer[0] = '\0';
-    while (ui_open) {
-      ui_events(); fd_set set; FD_ZERO(&set); FD_SET(STDIN_FILENO, &set);
-      struct timeval timeout = {0, 16000};
-      int result = select(
-          STDIN_FILENO + 1,
-          &set, NULL, NULL, &timeout
-      ); if (result <= 0) continue;
-      char c; ssize_t n = read(STDIN_FILENO, &c, 1);
-      if (n <= 0) return NULL;
-      if (c == '\n') {
-        buffer[pos++] = '\n';
-        buffer[pos] = '\0';
-        return buffer;
-      } if (c == '\b' || c == 127) { if (pos > 0) pos--; continue; }
-      if (pos < size - 1) {
-          buffer[pos++] = c;
-          buffer[pos] = '\0';
-      }
-    } return NULL;
-  }*/
   
   static char *ui_getline(char *buffer, int size) {
     int pos = 0; buffer[0] = '\0';
@@ -222,7 +199,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
           buffer[pos++] = '\n';
           buffer[pos] = '\0';
           SDL_StopTextInput();
-          SDL_SetWindowTitle(ui_window, "");
+          SDL_SetWindowTitle(ui_window, " ");
           return buffer;
         } else if (event.key.keysym.sym == SDLK_BACKSPACE && pos > 0) {
           do { pos--; } while (pos > 0 &&
@@ -234,7 +211,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
         } else if (event.key.keysym.sym == SDLK_ESCAPE) {
           pos = 0;
           buffer[0] = '\0';
-          SDL_SetWindowTitle(ui_window, "");
+          SDL_SetWindowTitle(ui_window, " ");
         }
       } else if (event.type == SDL_WINDOWEVENT &&
                  (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
