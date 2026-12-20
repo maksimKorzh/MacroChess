@@ -12,16 +12,6 @@ CLI chess engine with Winboard/Xboard support
  - Built-in perft test
  - Own SDL2 based standalone GUI
 
-# How to compile it?
-Use
-    make
-for console build or
-    make graphics**
-for SDL2 one, both are Winboard/Xboard compatible, for graphics mode on Linux you may want to
-install SDL2
-    sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core 
-on windows you probably want to alter **UI_FONT_PATH** in Makefile.
-
 # How to compile
 For the console build, run:
 ```bash
@@ -31,10 +21,22 @@ For the SDL2 graphics build, run:
 ```bash
 make graphics
 ```
-Both builds are Winboard/Xboard compatible.
 
 On Linux, install SDL2 and the required fonts for graphics mode:
 ```bash
 sudo apt install libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
 ```
-On Windows, you may need to adjust `UI_FONT_PATH` in the Makefile to point to your installed font.
+
+On Windows, use MSYS2 and install following dependencies:
+```bash
+pacman -S --needed \
+  mingw-w64-ucrt-x86_64-gcc \
+  mingw-w64-ucrt-x86_64-make \
+  mingw-w64-ucrt-x86_64-SDL2 \
+  mingw-w64-ucrt-x86_64-SDL2_ttf \
+  mingw-w64-ucrt-x86_64-pkgconf
+
+pacman -S mingw-w64-ucrt-x86_64-ttf-dejavu
+```
+
+also adjust `UI_FONT_PATH` in the Makefile to point to your installed font.

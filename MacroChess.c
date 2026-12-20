@@ -4,7 +4,9 @@
 #include <signal.h>
 #include <time.h>
 #ifdef WIN64
-  #include "windows.h"
+  #ifndef GRAPHICS
+    #include "windows.h"
+  #endif
 #else
   #include "sys/time.h"
 #endif
@@ -21,9 +23,16 @@ pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
 st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
 #ifdef GRAPHICS
-  #include <SDL2/SDL.h>
-  #include <SDL2/SDL_ttf.h>
-  #include <sys/select.h>
+  #ifdef _WIN32
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #include <windows.h>
+  #endif
+  #include <SDL.h>
+  #include <SDL_ttf.h>
+  #ifndef _WIN32
+    #include <sys/select.h>
+  #endif
   #include <unistd.h>
   #define printf ui_print
   #define UI_WIDTH       720
@@ -671,7 +680,7 @@ void think() {
   if (cli) { printResult(); printBoard(); }
 }
 
-int main() {
+int main(int argc, char *argv[]) {
   #ifdef GRAPHICS
     ui_init();
   #endif
