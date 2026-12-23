@@ -22,6 +22,7 @@ int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
 pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
 st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
+// TODO: X11 no resize
 #ifdef GRAPHICS
   #ifdef _WIN32
     #include <winsock2.h>
@@ -717,12 +718,13 @@ Move parseMove(char *moveStr) {
     switch (prom) {
       case 'Q': prom = 6; break; case 'R': prom = 5; break;
       case 'B': prom = 4; break; case 'N': prom = 3; break;
-      default: prom = 0;
+      default: prom = 6;
     }
   } MList mList; genMoves(&mList, 0);
   for (int i = 0; i < mList.count; i++) {
     Move move = mList.moves[i];
-    if (src == move.src && dst == move.dst && prom == move.prom) {
+    if (src == move.src && dst == move.dst &&
+      (move.prom ? (prom == move.prom) : 1)) {
       if (make(move)) { undo(); return move; }
     }
   } return illegal;
@@ -878,9 +880,14 @@ int main(int argc, char *argv[]) {
       else { setHash(); make(move); }
       if (cli) { printResult(); printBoard(); }
       if (force == 0) { think(); continue; }
-    } if (!strcmp(command, "undo\n")) { if (gamePly > 0) undo();
-      if (cli) { printBoard(); } continue; }
-    if (!strncmp(command, "perft", 5)) {
+    } if (!strcmp(command, "undo\n")) {
+      if (gamePly > 0) { 
+        undo();
+        #ifdef GRAPHICS
+          printf("MacroChess by CMK, type \"help\" if stuck\n");
+        #endif
+      } if (cli) { printBoard(); } continue;
+    } if (!strncmp(command, "perft", 5)) {
       tick = getTimeMs(); nodes = 0;
       int d = atoi(command + 6); if (cli == 0) printBoard();
       printf("Perft depth %d ", d); perft(d); int time = getTimeMs() - tick;
