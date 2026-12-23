@@ -34,9 +34,8 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     #include <sys/select.h>
   #endif
   #include <unistd.h>
-  #define printf ui_print
   #define UI_WIDTH       720
-  #define UI_HEIGHT      720
+  #define UI_HEIGHT      (UI_WIDTH + (UI_WIDTH / 8 / 5) + 12)
   #define UI_FONT_SIZE   64
   #ifndef UI_FONT_PATH
     #define UI_FONT_PATH   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -47,14 +46,34 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
   static TTF_Font *ui_font;
   static SDL_Texture *ui_pieces[15];
   static int ui_open = 0;
+  static char ui_input[256] = "";
   
   static void ui_draw(void) {
     if (!ui_open) { return; } int width, height;
     SDL_GetWindowSize(ui_window, &width, &height);
-    int cell = height / 8; if (width / 8 < cell) cell = width / 8;
-    int bx = (width - cell * 8) / 2, by = (height - cell * 8) / 2;
+    int cell = width / 8;
+    while (cell > 0) {
+      int fontSize = cell / 5;
+      if (fontSize < 10) fontSize = 10;
+      int requiredHeight = cell * 8 + fontSize + 12;
+      if (requiredHeight <= height) break;
+      cell--;
+    } int consoleFontSize = cell / 5;
+    if (consoleFontSize < 10) consoleFontSize = 10;
+    int consoleInputHeight = consoleFontSize + 12;
+    int bx = (width - cell * 8) / 2;
+    int by = 0;
     int pieceFontSize = cell * 0.85;
     int coordSize = cell / 5;
+    if (coordSize < 8) coordSize = 8;
+    int consoleX = bx;
+    int consoleY = by + cell * 8;
+    int consoleWidth = cell * 8;
+    SDL_SetWindowMaximumSize(
+      ui_window,
+      cell * 8,
+      cell * 8 + consoleInputHeight
+    ); SDL_SetWindowMinimumSize(ui_window, 40 * 8, 40 * 8 + consoleInputHeight);
     if (coordSize < 8) coordSize = 8;
     static int lastPieceFontSize = 0;
     if (pieceFontSize != lastPieceFontSize) {
@@ -156,6 +175,44 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
         } SDL_RenderCopy(ui_renderer, ui_pieces[piece], NULL, &dst);
       }
     } if (coordFont) TTF_CloseFont(coordFont);
+    SDL_SetRenderDrawColor(ui_renderer, 111, 66, 29, 255);
+    SDL_Rect inputRect = {
+        consoleX,
+        consoleY,
+        consoleWidth,
+        consoleInputHeight
+    };
+    SDL_RenderFillRect(ui_renderer, &inputRect);
+    char displayText[sizeof(ui_input) + 2];
+    snprintf(displayText, sizeof(displayText), "> %s", ui_input);
+    TTF_Font *consoleFont = TTF_OpenFont(UI_FONT_PATH, consoleFontSize);
+    if (consoleFont) {
+      SDL_Color textColor = {240, 217, 181, 255};
+      SDL_Surface *surface = TTF_RenderUTF8_Blended(
+        consoleFont, displayText, textColor
+      ); if (surface) {
+        SDL_Texture *texture = SDL_CreateTextureFromSurface(
+          ui_renderer, surface
+        ); SDL_Rect textRect = {
+          consoleX + 4,
+          consoleY + (consoleInputHeight - surface->h) / 2,
+          surface->w,
+          surface->h
+        }; if (texture) {
+          SDL_RenderCopy(ui_renderer, texture, NULL, &textRect);
+          SDL_DestroyTexture(texture);
+        } if (SDL_IsTextInputActive()) {
+          SDL_SetRenderDrawColor(ui_renderer, 240, 217, 181, 255);
+          SDL_Rect cursorRect = {
+            textRect.x + surface->w,
+            textRect.y,
+            8,
+            surface->h
+          }; SDL_RenderFillRect(ui_renderer, &cursorRect);
+          SDL_FreeSurface(surface);
+        }
+      }
+    } if (consoleFont) TTF_CloseFont(consoleFont);
     SDL_RenderPresent(ui_renderer);
   }
 
@@ -169,7 +226,7 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     SDL_Init(SDL_INIT_VIDEO);
     TTF_Init();
     ui_window = SDL_CreateWindow(
-      "MacroChess",
+      "Commands: {e2e4}, new, force, go, undo, flip, st {time}, sd {depth}, quit",
       SDL_WINDOWPOS_CENTERED,
       SDL_WINDOWPOS_CENTERED,
       UI_WIDTH,
@@ -181,13 +238,13 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     if (!ui_window || !ui_renderer) {
       fprintf(stderr, "SDL error: %s\n", SDL_GetError());
       exit(1);
-    }
-    ui_open = 1;
+    } ui_open = 1;
   }
   
   static char *ui_getline(char *buffer, int size) {
     int pos = 0; buffer[0] = '\0';
     SDL_StartTextInput();
+    ui_draw();
     while (ui_open) {
       SDL_Event event;
       if (!SDL_WaitEventTimeout(&event, 16)) continue;
@@ -199,28 +256,29 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
           memcpy(buffer + pos, event.text.text, len);
           pos += len;
           buffer[pos] = '\0';
-        } char title[size + 16];
-        snprintf(title, sizeof(title), "%s", buffer);
-        SDL_SetWindowTitle(ui_window, title);
+          SDL_strlcpy(ui_input, buffer, sizeof(ui_input));
+          ui_draw();
+        }
       } else if (event.type == SDL_KEYDOWN) {
         if (event.key.keysym.sym == SDLK_RETURN ||
             event.key.keysym.sym == SDLK_KP_ENTER) {
           buffer[pos++] = '\n';
           buffer[pos] = '\0';
+          ui_input[0] = '\0';
+          ui_draw();
           SDL_StopTextInput();
-          SDL_SetWindowTitle(ui_window, "MacroChess by CMK, type \"help\" if stuck\n");
           return buffer;
         } else if (event.key.keysym.sym == SDLK_BACKSPACE && pos > 0) {
           do { pos--; } while (pos > 0 &&
               ((unsigned char)buffer[pos] & 0xC0) == 0x80);
           buffer[pos] = '\0';
-          char title[size + 16];
-          snprintf(title, sizeof(title), "%s", buffer);
-          SDL_SetWindowTitle(ui_window, title);
+          SDL_strlcpy(ui_input, buffer, sizeof(ui_input));
+          ui_draw();
         } else if (event.key.keysym.sym == SDLK_ESCAPE) {
           pos = 0;
           buffer[0] = '\0';
-          SDL_SetWindowTitle(ui_window, "MacroChess by CMK, type \"help\" if stuck\n");
+          ui_input[0] = '\0';
+          ui_draw();
         }
       } else if (event.type == SDL_WINDOWEVENT &&
                  (event.window.event == SDL_WINDOWEVENT_EXPOSED ||
@@ -230,19 +288,6 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     }
     SDL_StopTextInput();
     return NULL;
-  }
-  
-  static void ui_print(const char *format, ...) {
-    char buffer[1024];
-    va_list args;
-    va_start(args, format);
-    vsnprintf(buffer, sizeof(buffer), format, args);
-    va_end(args);
-    if (!buffer[0] || buffer[0] == '\n') return;
-    buffer[strcspn(buffer, "\r\n")] = '\0';
-    char title[1040];
-    snprintf(title, sizeof(title), "%s", buffer);
-    SDL_SetWindowTitle(ui_window, title);
   }
 
   static void ui_close(void) {
@@ -684,7 +729,8 @@ int main(int argc, char *argv[]) {
   #ifdef GRAPHICS
     ui_init();
   #endif
-  printf("MacroChess by CMK, type \"help\" if stuck\n");
+  printf("MacroChess by CMK\n");
+  printf("type \"help\" if stuck\n");
   openBook(); signal(SIGINT, SIG_IGN); char command[512] = "new\n"; do {
     #ifndef GRAPHICS
       if (!strcmp(command, "xboard\n")) { cli = 0; post = 1; continue; }
@@ -738,16 +784,12 @@ int main(int argc, char *argv[]) {
       printf("Perft depth %d ", d); perft(d); int time = getTimeMs() - tick;
       printf("nodes %d time %d\n", nodes, time); continue;
     } if (!strcmp(command, "help\n")) {
-      #ifdef GRAPHICS
-        printf("Input move: e2e4 or command: new, force, go, undo, flip, st {time}, sd {depth}, quit");
-      #else
-        printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
-        printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
-        printf("st 5\tfixed time\nsd 8\tfixed depth\npost\tprint PV lines\n");
-        printf("nopost\tthink quietly\ngo\tengine move\ne2e4\tuser move\n");
-        printf("undo\tundo move\nperft 5\trun test\nboard\tprint board\n");
-        printf("flip\tflip board\nhelp\tthis reference\nquit\texit program\n\n");
-      #endif
+      printf("\ncli\tCLI mode\nxboard\tXboard mode\nnew\tstart new game\n");
+      printf("white\twhite to play\nblack\tblack to play\nforce\tedit mode\n");
+      printf("st 5\tfixed time\nsd 8\tfixed depth\npost\tprint PV lines\n");
+      printf("nopost\tthink quietly\ngo\tengine move\ne2e4\tuser move\n");
+      printf("undo\tundo move\nperft 5\trun test\nboard\tprint board\n");
+      printf("flip\tflip board\nhelp\tthis reference\nquit\texit program\n\n");
     } if (!strcmp(command, "board\n")) { printBoard(); continue; }
     if (!strcmp(command, "flip\n")) {
       flip ^= 1; if (cli) printBoard(); continue;
