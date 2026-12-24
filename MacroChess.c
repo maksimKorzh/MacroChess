@@ -22,7 +22,6 @@ int board[128], kingSq[2], hashPiece[2][7][120], offsets[7][8] = {{ 0 },
 pvLength[64], histScores[15][128], hashSide, force, tick, stop, sd = 63, flip,
 st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
 
-// TODO: X11 no resize
 #ifdef GRAPHICS
   #ifdef _WIN32
     #include <winsock2.h>
@@ -109,11 +108,13 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     if (coordSize < 8) coordSize = 8;
     int consoleX = bx;
     int consoleY = by + cell * 8;
-    int consoleWidth = cell * 8;
-    SDL_SetWindowMaximumSize(
-      ui_window,
-      cell * 8,
-      cell * 8 + consoleInputHeight
+    int consoleWidth = cell * 8;    
+    SDL_SetWindowSize(
+        ui_window,
+        width > cell * 8 ? cell * 8 : width,
+        height > cell * 8 + consoleInputHeight
+            ? cell * 8 + consoleInputHeight
+            : height
     ); SDL_SetWindowMinimumSize(ui_window, 40 * 8, 40 * 8 + consoleInputHeight);
     if (coordSize < 8) coordSize = 8;
     static int lastPieceFontSize = 0;
