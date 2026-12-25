@@ -321,6 +321,10 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
             return buffer;
           } ui_draw();
         }
+      } else if (event.type == SDL_MOUSEWHEEL && event.wheel.y > 0) {
+        snprintf(buffer, size, "undo\n");
+        SDL_StopTextInput();
+        return buffer;
       } else if (event.type == SDL_TEXTINPUT) {
         int len = strlen(event.text.text);
         if (pos + len < size - 1) {
