@@ -108,15 +108,17 @@ st=1000, cli=1, post; Move pvTable[64][64], killMoves[2][64]; FILE *bookFile;
     if (coordSize < 8) coordSize = 8;
     int consoleX = bx;
     int consoleY = by + cell * 8;
-    int consoleWidth = cell * 8;    
-    SDL_SetWindowSize(
-        ui_window,
-        width > cell * 8 ? cell * 8 : width,
-        height > cell * 8 + consoleInputHeight
-            ? cell * 8 + consoleInputHeight
-            : height
-    ); SDL_SetWindowMinimumSize(ui_window, 40 * 8, 40 * 8 + consoleInputHeight);
-    if (coordSize < 8) coordSize = 8;
+    int consoleWidth = cell * 8;
+    if ((SDL_GetWindowFlags(ui_window) & SDL_WINDOW_MAXIMIZED)
+      != SDL_WINDOW_MAXIMIZED) {
+      SDL_SetWindowSize(
+          ui_window,
+          width > cell * 8 ? cell * 8 : width,
+          height > cell * 8 + consoleInputHeight
+              ? cell * 8 + consoleInputHeight
+              : height
+      ); SDL_SetWindowMinimumSize(ui_window, 40 * 8, 40 * 8 + consoleInputHeight);
+    } if (coordSize < 8) coordSize = 8;
     static int lastPieceFontSize = 0;
     if (pieceFontSize != lastPieceFontSize) {
       char *piece_symbols[15] = {
